@@ -23,6 +23,7 @@ from pytensor.graph.features import AlreadyThere, Feature
 from pytensor.graph.fg import FunctionGraph
 from pytensor.graph.rewriting.basic import GraphRewriter, in2out, node_rewriter
 from pytensor.tensor.variable import TensorVariable
+from pytensor.xtensor.type import XTensorType
 
 from pymc.logprob.abstract import MeasurableOp, ValuedRV, _logprob, valued_rv
 from pymc.logprob.rewriting import cleanup_ir_rewrites_db
@@ -104,8 +105,12 @@ def transformed_value_logprob(op, values, *rv_outs, use_jacobian=True, **kwargs)
         # when a multivariate transform (like Simplex or Ordered) is applied to univariate distributions.
         # In this case we have to reduce the last logp dimensions, as they are no longer independent
         if log_jac_det.ndim < logp.ndim:
-            diff_ndims = logp.ndim - log_jac_det.ndim
-            logp = logp.sum(axis=np.arange(-diff_ndims, 0))
+            if isinstance(logp.type, XTensorType):
+                # Dim transforms name the dims they integrate out, which need not be trailing
+                logp = logp.sum([dim for dim in logp.type.dims if dim not in log_jac_det.type.dims])
+            else:
+                diff_ndims = logp.ndim - log_jac_det.ndim
+                logp = logp.sum(axis=np.arange(-diff_ndims, 0))
         # This case is sometimes, but not always, trivial to accommodate depending on the "space rank" of the
         # multivariate distribution. See https://proceedings.mlr.press/v130/radul21a.html
         elif log_jac_det.ndim > logp.ndim:

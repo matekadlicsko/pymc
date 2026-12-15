@@ -22,7 +22,9 @@ from pytensor.xtensor import as_xtensor
 import pymc.distributions as regular_distributions
 
 from pymc import Model
-from pymc.dims import Categorical, Dirichlet, MvNormal, ZeroSumNormal
+from pymc.dims import Categorical, Dirichlet, Laplace, MvNormal, ZeroSumNormal
+from pymc.dims.distributions.transforms import ZeroSumTransform
+from pymc.distributions.transforms import ZeroSumTransform as RegularZeroSumTransform
 from tests.dims.utils import assert_equivalent_logp_graph, assert_equivalent_random_graph
 
 pytestmark = pytest.mark.filterwarnings("error")
@@ -127,4 +129,26 @@ def test_zerosumnormal_batch_sigma():
     np.testing.assert_allclose(
         model.compile_logp(sum=False)(ip),
         ref_model.compile_logp(sum=False)(ip),
+    )
+
+
+@pytest.mark.parametrize("zerosum_dim", ["a", "b"])
+def test_zerosum_transform_on_elementwise_distribution(zerosum_dim):
+    # The jacobian drops the zero-sum dim, which need not be the trailing one
+    coords = {"a": range(3), "b": range(2)}
+    with Model(coords=coords) as model:
+        Laplace("x", mu=1, b=2, dims=("a", "b"), transform=ZeroSumTransform(dims=(zerosum_dim,)))
+
+    reference_dims = ("b", "a") if zerosum_dim == "a" else ("a", "b")
+    with Model(coords=coords) as reference_model:
+        regular_distributions.Laplace(
+            "x", mu=1, b=2, dims=reference_dims, transform=RegularZeroSumTransform([-1])
+        )
+
+    # The value has dims (a, b), one shorter along the zero-sum dim
+    value = np.random.normal(size=(3, 1) if zerosum_dim == "b" else (2, 2))
+    reference_value = value if zerosum_dim == "b" else value.T
+    np.testing.assert_allclose(
+        model.compile_logp()({"x_zerosum__": value}),
+        reference_model.compile_logp()({"x_zerosum__": reference_value}),
     )
